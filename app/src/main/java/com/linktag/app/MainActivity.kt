@@ -13,11 +13,12 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Spinner
-import android.widget.ArrayAdapter
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,6 +29,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
+import com.google.android.material.switchmaterial.SwitchMaterial
 
 class MainActivity : AppCompatActivity() {
 
@@ -43,6 +45,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var chipGroupFilter: ChipGroup
     private lateinit var etSearch: EditText
     private lateinit var recyclerLinks: RecyclerView
+
+    // Auto-Save & Instagram Automation Controls
+    private lateinit var switchAutoSave: SwitchMaterial
+    private lateinit var switchAutoCloseSheet: SwitchMaterial
+    private lateinit var switchAutoUnsave: SwitchMaterial
+    private lateinit var etAutoCode: EditText
+    private lateinit var spinnerAutoCategory: Spinner
+    private lateinit var layoutAutoOptions: View
+    private var suppressSpinnerCallback = false
 
     private var activeCategoryFilterId: String? = null
     private var searchQuery: String = ""
@@ -79,6 +90,13 @@ class MainActivity : AppCompatActivity() {
         chipGroupFilter = findViewById(R.id.chipGroupFilter)
         etSearch = findViewById(R.id.etSearch)
         recyclerLinks = findViewById(R.id.recyclerLinks)
+
+        switchAutoSave = findViewById(R.id.switchAutoSave)
+        switchAutoCloseSheet = findViewById(R.id.switchAutoCloseSheet)
+        switchAutoUnsave = findViewById(R.id.switchAutoUnsave)
+        etAutoCode = findViewById(R.id.etAutoCode)
+        spinnerAutoCategory = findViewById(R.id.spinnerAutoCategory)
+        layoutAutoOptions = findViewById(R.id.layoutAutoOptions)
     }
 
     private fun setupRecycler() {
@@ -187,6 +205,46 @@ class MainActivity : AppCompatActivity() {
             }
             override fun afterTextChanged(s: Editable?) {}
         })
+
+        switchAutoSave.setOnCheckedChangeListener { _, isChecked ->
+            store.setAutoSaveEnabled(isChecked)
+            layoutAutoOptions.visibility = if (isChecked) View.VISIBLE else View.GONE
+        }
+
+        switchAutoCloseSheet.setOnCheckedChangeListener { _, isChecked ->
+            store.setAutoCloseSheet(isChecked)
+        }
+
+        switchAutoUnsave.setOnCheckedChangeListener { _, isChecked ->
+            store.setAutoUnsave(isChecked)
+        }
+
+        etAutoCode.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val parsed = s?.toString()?.toIntOrNull()
+                if (parsed != null && parsed in 1..500) {
+                    store.setAutoCode(parsed)
+                    tvCodeRangeInfo.text = "محدوده کد: 1 تا ${store.getMaxCode()}"
+                }
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        spinnerAutoCategory.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(
+                parent: AdapterView<*>?,
+                view: View?,
+                position: Int,
+                id: Long
+            ) {
+                if (suppressSpinnerCallback) return
+                val cat = store.getCategories().getOrNull(position) ?: return
+                store.setAutoCategoryId(cat.id)
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
     }
 
     private fun startOverlayService() {
@@ -220,6 +278,29 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshAll() {
         tvCodeRangeInfo.text = "محدوده کد: 1 تا ${store.getMaxCode()}"
+
+        val autoOn = store.isAutoSaveEnabled()
+        switchAutoSave.isChecked = autoOn
+        layoutAutoOptions.visibility = if (autoOn) View.VISIBLE else View.GONE
+        switchAutoCloseSheet.isChecked = store.shouldAutoCloseSheet()
+        switchAutoUnsave.isChecked = store.shouldAutoUnsave()
+
+        val currentCodeStr = store.getAutoCode().toString()
+        if (etAutoCode.text.toString() != currentCodeStr) {
+            etAutoCode.setText(currentCodeStr)
+        }
+
+        val categories = store.getCategories()
+        suppressSpinnerCallback = true
+        spinnerAutoCategory.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            categories.map { it.name }
+        )
+        val autoCatIdx = categories.indexOfFirst { it.id == store.getAutoCategoryId() }.coerceAtLeast(0)
+        spinnerAutoCategory.setSelection(autoCatIdx)
+        suppressSpinnerCallback = false
+
         renderFilterChips()
         refreshLinks()
     }

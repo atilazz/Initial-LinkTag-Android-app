@@ -17,6 +17,11 @@ class LinkTagStore(context: Context) {
         private const val KEY_LAST_CODE = "last_code"
         private const val KEY_LAST_CATEGORY_ID = "last_category_id"
         private const val KEY_STRIP_PROTOCOL = "strip_protocol"
+        private const val KEY_AUTO_SAVE_ENABLED = "auto_save_enabled"
+        private const val KEY_AUTO_CODE = "auto_code"
+        private const val KEY_AUTO_CATEGORY_ID = "auto_category_id"
+        private const val KEY_AUTO_CLOSE_SHEET = "auto_close_sheet"
+        private const val KEY_AUTO_UNSAVE = "auto_unsave"
         const val DEFAULT_CATEGORY_ID = "cat_general"
         const val DEFAULT_MAX_CODE = 20
     }
@@ -45,6 +50,41 @@ class LinkTagStore(context: Context) {
 
     fun setStripProtocol(strip: Boolean) {
         prefs.edit().putBoolean(KEY_STRIP_PROTOCOL, strip).apply()
+    }
+
+    fun isAutoSaveEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_SAVE_ENABLED, false)
+
+    fun setAutoSaveEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_SAVE_ENABLED, enabled).apply()
+    }
+
+    fun getAutoCode(): Int = prefs.getInt(KEY_AUTO_CODE, 1).coerceIn(1, 500)
+
+    fun setAutoCode(code: Int) {
+        val clamped = code.coerceIn(1, 500)
+        prefs.edit().putInt(KEY_AUTO_CODE, clamped).apply()
+        if (clamped > getMaxCode()) {
+            setMaxCode(clamped)
+        }
+    }
+
+    fun getAutoCategoryId(): String =
+        prefs.getString(KEY_AUTO_CATEGORY_ID, DEFAULT_CATEGORY_ID) ?: DEFAULT_CATEGORY_ID
+
+    fun setAutoCategoryId(id: String) {
+        prefs.edit().putString(KEY_AUTO_CATEGORY_ID, id).apply()
+    }
+
+    fun shouldAutoCloseSheet(): Boolean = prefs.getBoolean(KEY_AUTO_CLOSE_SHEET, true)
+
+    fun setAutoCloseSheet(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_CLOSE_SHEET, enabled).apply()
+    }
+
+    fun shouldAutoUnsave(): Boolean = prefs.getBoolean(KEY_AUTO_UNSAVE, true)
+
+    fun setAutoUnsave(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_UNSAVE, enabled).apply()
     }
 
     fun getCategories(): MutableList<LinkCategory> {
@@ -117,6 +157,9 @@ class LinkTagStore(context: Context) {
         saveLinks(links)
         if (getLastCategoryId() == id) {
             setLastCategoryId(DEFAULT_CATEGORY_ID)
+        }
+        if (getAutoCategoryId() == id) {
+            setAutoCategoryId(DEFAULT_CATEGORY_ID)
         }
         return true
     }

@@ -26,6 +26,8 @@ class QuickTagActivity : AppCompatActivity() {
         const val ACTION_QUICK_TAG = "com.linktag.app.ACTION_QUICK_TAG"
         const val EXTRA_URL = "extra_url"
         const val EXTRA_READ_CLIPBOARD = "extra_read_clipboard"
+        const val EXTRA_AUTO_SAVE = "extra_auto_save"
+        const val EXTRA_DID_UNSAVE = "extra_did_unsave"
     }
 
     private lateinit var store: LinkTagStore
@@ -39,6 +41,8 @@ class QuickTagActivity : AppCompatActivity() {
     private var selectedCode: Int = 1
     private var shouldReadClipboardOnFocus = false
     private var didReadClipboardOnce = false
+    private var autoSaveMode = false
+    private var didUnsavePost = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,6 +51,9 @@ class QuickTagActivity : AppCompatActivity() {
         store = LinkTagStore(this)
         selectedCategoryId = store.getLastCategoryId()
         selectedCode = store.getLastCode()
+        autoSaveMode = intent?.getBooleanExtra(EXTRA_AUTO_SAVE, store.isAutoSaveEnabled())
+            ?: store.isAutoSaveEnabled()
+        didUnsavePost = intent?.getBooleanExtra(EXTRA_DID_UNSAVE, false) ?: false
 
         etUrl = findViewById(R.id.etQuickUrl)
         tvPreview = findViewById(R.id.tvQuickPreview)
@@ -57,6 +64,8 @@ class QuickTagActivity : AppCompatActivity() {
         switchStrip.isChecked = store.shouldStripProtocol()
 
         handleIncomingIntent(intent)
+        if (isFinishing) return
+
         setupListeners()
         renderCategories()
         renderCodeGrid()
@@ -66,8 +75,10 @@ class QuickTagActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         didReadClipboardOnce = false
+        autoSaveMode = intent.getBooleanExtra(EXTRA_AUTO_SAVE, store.isAutoSaveEnabled())
+        didUnsavePost = intent.getBooleanExtra(EXTRA_DID_UNSAVE, false)
         handleIncomingIntent(intent)
-        updatePreview()
+        if (!isFinishing) updatePreview()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -75,7 +86,7 @@ class QuickTagActivity : AppCompatActivity() {
         // Android 10+ allows reading clipboard only when activity window has focus.
         if (hasFocus && shouldReadClipboardOnFocus && !didReadClipboardOnce) {
             didReadClipboardOnce = true
-            readClipboardIntoInput()
+            readClipboardIntoInput(tryAutoSave = autoSaveMode)
         }
     }
 
@@ -87,6 +98,9 @@ class QuickTagActivity : AppCompatActivity() {
                 val extracted = UrlFormatter.extractFirstUrl(sharedText) ?: sharedText.orEmpty()
                 etUrl.setText(extracted)
                 shouldReadClipboardOnFocus = false
+                if (autoSaveMode && extracted.isNotBlank()) {
+                    performAutoSave(extracted)
+                }
             }
 
             else -> {
@@ -94,6 +108,9 @@ class QuickTagActivity : AppCompatActivity() {
                 if (!directUrl.isNullOrBlank()) {
                     etUrl.setText(directUrl)
                     shouldReadClipboardOnFocus = false
+                    if (autoSaveMode) {
+                        performAutoSave(directUrl)
+                    }
                 } else {
                     shouldReadClipboardOnFocus = intent.getBooleanExtra(EXTRA_READ_CLIPBOARD, true)
                 }
@@ -101,17 +118,49 @@ class QuickTagActivity : AppCompatActivity() {
         }
     }
 
-    private fun readClipboardIntoInput() {
+    private fun readClipboardIntoInput(tryAutoSave: Boolean = false) {
         val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
         val extracted = UrlFormatter.extractFirstUrl(clipText)
         if (!extracted.isNullOrBlank()) {
             etUrl.setText(extracted)
             updatePreview()
+            if (tryAutoSave) {
+                performAutoSave(extracted)
+            }
         } else if (etUrl.text.isNullOrBlank() && !clipText.isNullOrBlank()) {
-            etUrl.setText(clipText.trim())
+            val trimmed = clipText.trim()
+            etUrl.setText(trimmed)
             updatePreview()
         }
+    }
+
+    private fun performAutoSave(rawUrl: String) {
+        val code = store.getAutoCode()
+        val categories = store.getCategories()
+        val catId = store.getAutoCategoryId().let { id ->
+            if (categories.any { it.id == id }) id else categories.first().id
+        }
+        val clean = UrlFormatter.cleanUrl(rawUrl, store.shouldStripProtocol())
+        if (clean.isBlank()) return
+
+        val saved = store.addLink(
+            rawUrl = rawUrl,
+            cleanUrl = clean,
+            code = code,
+            categoryId = catId
+        )
+
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("LinkTag", saved.formattedOutput()))
+
+        val suffix = if (didUnsavePost) " · از Save خارج شد" else ""
+        Toast.makeText(
+            applicationContext,
+            "خودکار ذخیره شد: ${saved.formattedOutput()}$suffix",
+            Toast.LENGTH_SHORT
+        ).show()
+        finish()
     }
 
     private fun setupListeners() {

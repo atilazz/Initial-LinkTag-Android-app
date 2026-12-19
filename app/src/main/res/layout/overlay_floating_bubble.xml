@@ -44,6 +44,19 @@
             android:textSize="12sp" />
 
         <TextView
+            android:id="@+id/btnOverlayAutoToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_code_unselected"
+            android:gravity="center"
+            android:paddingStart="9dp"
+            android:paddingEnd="9dp"
+            android:text="اتو؟"
+            android:textColor="@color/accent_teal_dark"
+            android:textSize="12sp" />
+
+        <TextView
             android:id="@+id/btnOverlayClipboard"
             android:layout_width="wrap_content"
             android:layout_height="34dp"
@@ -52,7 +65,7 @@
             android:gravity="center"
             android:paddingStart="10dp"
             android:paddingEnd="10dp"
-            android:text="از کلیپ‌بورد"
+            android:text="کلیپ‌بورد"
             android:textColor="@color/ink_primary"
             android:textSize="12sp" />
 

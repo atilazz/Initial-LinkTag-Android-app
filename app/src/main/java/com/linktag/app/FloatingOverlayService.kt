@@ -90,11 +90,21 @@ class FloatingOverlayService : Service() {
             y = 320
         }
 
+        val store = LinkTagStore(this)
         val bubble = view.findViewById<View>(R.id.overlayBubbleButton)
         val menu = view.findViewById<View>(R.id.overlayMenuContainer)
-        val btnSmartCopy = view.findViewById<View>(R.id.btnOverlaySmartCopy)
+        val btnSmartCopy = view.findViewById<android.widget.TextView>(R.id.btnOverlaySmartCopy)
+        val btnAutoToggle = view.findViewById<android.widget.TextView>(R.id.btnOverlayAutoToggle)
         val btnClipboard = view.findViewById<View>(R.id.btnOverlayClipboard)
         val btnClose = view.findViewById<View>(R.id.btnOverlayClose)
+
+        fun refreshMenuLabels() {
+            val autoOn = store.isAutoSaveEnabled()
+            val autoCode = store.getAutoCode()
+            btnSmartCopy.text = if (autoOn) "اتو ($autoCode)" else "کپی هوشمند"
+            btnAutoToggle.text = if (autoOn) "دستی؟" else "اتو؟"
+        }
+        refreshMenuLabels()
 
         var startX = 0
         var startY = 0
@@ -128,6 +138,7 @@ class FloatingOverlayService : Service() {
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
                         isMenuOpen = !isMenuOpen
+                        if (isMenuOpen) refreshMenuLabels()
                         menu.visibility = if (isMenuOpen) View.VISIBLE else View.GONE
                     } else {
                         val screenWidth = resources.displayMetrics.widthPixels
@@ -153,14 +164,26 @@ class FloatingOverlayService : Service() {
                     "سرویس دسترسی خاموش است؛ از کلیپ‌بورد باز شد.",
                     Toast.LENGTH_SHORT
                 ).show()
-                openClipboardQuickTag()
+                openClipboardQuickTag(store.isAutoSaveEnabled())
             }
+        }
+
+        btnAutoToggle.setOnClickListener {
+            val next = !store.isAutoSaveEnabled()
+            store.setAutoSaveEnabled(next)
+            refreshMenuLabels()
+            Toast.makeText(
+                this,
+                if (next) "حالت ذخیره خودکار فعال شد (کد ${store.getAutoCode()})"
+                else "حالت دستی فعال شد",
+                Toast.LENGTH_SHORT
+            ).show()
         }
 
         btnClipboard.setOnClickListener {
             isMenuOpen = false
             menu.visibility = View.GONE
-            openClipboardQuickTag()
+            openClipboardQuickTag(store.isAutoSaveEnabled())
         }
 
         btnClose.setOnClickListener {
@@ -172,11 +195,12 @@ class FloatingOverlayService : Service() {
         windowManager?.addView(view, lp)
     }
 
-    private fun openClipboardQuickTag() {
+    private fun openClipboardQuickTag(autoSave: Boolean) {
         val intent = Intent(this, QuickTagActivity::class.java).apply {
             action = QuickTagActivity.ACTION_QUICK_TAG
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(QuickTagActivity.EXTRA_READ_CLIPBOARD, true)
+            putExtra(QuickTagActivity.EXTRA_AUTO_SAVE, autoSave)
         }
         startActivity(intent)
     }
