@@ -9,7 +9,7 @@ on:
 
 jobs:
   build-apk:
-    name: Build LinkTag Debug APK
+    name: Build LinkTag APK
     runs-on: ubuntu-latest
 
     steps:
@@ -32,13 +32,40 @@ jobs:
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
-
-      - name: Rename APK artifact
+      - name: Prepare persistent Release keystore (if secrets are configured)
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk LinkTag-android.apk
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${{ github.workspace }}/release.jks"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Persistent signing secrets detected — building signed Release APK."
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No signing secrets set — falling back to Debug APK with temporary runner key."
+          fi
+
+      - name: Build and verify APK
+        env:
+          KEYSTORE_FILE: ${{ steps.signing.outputs.signed == 'true' && format('{0}/release.jks', github.workspace) || '' }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
+            gradle assembleRelease --no-daemon --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk LinkTag-android.apk
+            "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --print-certs LinkTag-android.apk
+          else
+            gradle assembleDebug --no-daemon --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk LinkTag-android.apk
+          fi
           ls -lh LinkTag-android.apk
+
+      - name: Remove temporary keystore file
+        if: always()
+        run: rm -f "${{ github.workspace }}/release.jks"
 
       - name: Upload LinkTag APK
         uses: actions/upload-artifact@v4
