@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -173,11 +174,38 @@ class LinkAccessibilityService : AccessibilityService() {
     }
 
     private fun isShareSheetVisible(): Boolean {
-        for (root in getAllRoots()) {
-            val pkg = root.packageName?.toString()?.lowercase() ?: ""
-            if (pkg.contains("linktag")) continue
-            if (hasNodeMatching(root, shareSheetSignatureKeywords)) {
-                return true
+        val active = rootInActiveWindow ?: return false
+        val pkg = active.packageName?.toString()?.lowercase() ?: ""
+        if (pkg.contains("linktag")) return false
+
+        val sheetExactLabels = setOf(
+            "copy link",
+            "add to story",
+            "add to your story",
+            "کپی کردن پیوند",
+            "کپی لینک",
+            "افزودن به استوری"
+        )
+        val minSheetTop = (resources.displayMetrics.heightPixels * 0.25f).toInt()
+        val rect = Rect()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(active)
+
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            if (!node.isVisibleToUser) continue
+
+            val text = node.text?.toString()?.lowercase()?.trim().orEmpty()
+            val desc = node.contentDescription?.toString()?.lowercase()?.trim().orEmpty()
+            if (sheetExactLabels.contains(text) || sheetExactLabels.contains(desc)) {
+                node.getBoundsInScreen(rect)
+                if (rect.top >= minSheetTop && rect.bottom > rect.top) {
+                    return true
+                }
+            }
+
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
             }
         }
         return false
@@ -280,40 +308,30 @@ class LinkAccessibilityService : AccessibilityService() {
         }, 420L)
     }
 
-    private fun dismissShareSheetStep(attempt: Int, onDone: () -> Unit) {
+    private fun dismissShareSheetStep(attempt: Int, didSendBack: Boolean = false, onDone: () -> Unit) {
         val sheetOpen = isShareSheetVisible()
-        if (!sheetOpen || attempt >= 4) {
-            handler.postDelayed(onDone, if (attempt > 0) 260L else 100L)
+        if (!sheetOpen || attempt >= 2) {
+            handler.postDelayed(onDone, if (attempt > 0) 240L else 100L)
             return
         }
 
-        when (attempt) {
-            0 -> {
-                // Attempt 1: click Instagram sheet backdrop view if exposed, else GLOBAL_ACTION_BACK.
-                if (!tryClickSheetBackdrop()) {
-                    performGlobalAction(GLOBAL_ACTION_BACK)
-                }
-            }
-
-            1 -> {
-                // Attempt 2: global Back if the sheet is still visible.
-                performGlobalAction(GLOBAL_ACTION_BACK)
-            }
-
-            2 -> {
-                // Attempt 3: tap the dimmed upper area above the bottom sheet (safe, won't exit post).
+        if (attempt == 0) {
+            // Attempt 1: non-destructive backdrop dismiss first (never exits Reels/Home).
+            if (!tryClickSheetBackdrop()) {
                 dispatchBackdropTap()
             }
-
-            else -> {
-                // Final gentle Back retry only if sheet signature is unmistakably still visible.
-                performGlobalAction(GLOBAL_ACTION_BACK)
-            }
+            handler.postDelayed({
+                dismissShareSheetStep(attempt = 1, didSendBack = false, onDone = onDone)
+            }, 380L)
+        } else if (!didSendBack) {
+            // Attempt 2: fire GLOBAL_ACTION_BACK strictly AT MOST ONCE only if sheet is still open.
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            handler.postDelayed({
+                dismissShareSheetStep(attempt = 2, didSendBack = true, onDone = onDone)
+            }, 320L)
+        } else {
+            handler.postDelayed(onDone, 160L)
         }
-
-        handler.postDelayed({
-            dismissShareSheetStep(attempt + 1, onDone)
-        }, 380L)
     }
 
     private fun tryClickSheetBackdrop(): Boolean {
