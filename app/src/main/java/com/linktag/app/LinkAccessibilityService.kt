@@ -1,7 +1,9 @@
 package com.linktag.app
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.graphics.Path
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -28,6 +30,19 @@ class LinkAccessibilityService : AccessibilityService() {
             "کپی لینک",
             "کپی پیوند",
             "کپی آدرس"
+        )
+
+        private val shareSheetSignatureKeywords = listOf(
+            "add to story",
+            "copy link",
+            "share to",
+            "send to",
+            "add to your story",
+            "افزودن به استوری",
+            "کپی کردن پیوند",
+            "کپی لینک",
+            "اشتراک‌گذاری در",
+            "ارسال به"
         )
 
         private val shareKeywords = listOf(
@@ -64,7 +79,18 @@ class LinkAccessibilityService : AccessibilityService() {
             "حذف از علاقه مندی"
         )
 
-        // Ambiguous labels: ONLY click if node explicitly reports selected/checked/saved state.
+        // Save/Bookmark resource ID fragments used by Instagram across Feed, Reels, and viewer screens.
+        private val saveResourceIdHints = listOf(
+            "button_save",
+            "save_button",
+            "clips_save",
+            "bookmark",
+            "feed_action_save",
+            "reel_viewer_save",
+            "media_save"
+        )
+
+        // Ambiguous labels: ONLY click if node/parent explicitly reports selected/checked/saved/remove state.
         private val stateCheckedSaveKeywords = listOf(
             "save",
             "saved",
@@ -86,7 +112,17 @@ class LinkAccessibilityService : AccessibilityService() {
             "ذخیره‌شده",
             "ذخیره شده",
             "برگزیده‌شده",
-            "remove"
+            "remove",
+            "حذف"
+        )
+
+        private val unsavedExactLabels = listOf(
+            "add to saved",
+            "add to favorites",
+            "add to favourites",
+            "افزودن به ذخیره",
+            "افزودن به ذخیره‌شده",
+            "افزودن به علاقه‌مندی"
         )
     }
 
@@ -108,6 +144,43 @@ class LinkAccessibilityService : AccessibilityService() {
         instance = null
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
+    }
+
+    /**
+     * Collects ALL visible interactive window roots (handles Instagram modal BottomSheets & dialogs).
+     */
+    private fun getAllRoots(): List<AccessibilityNodeInfo> {
+        val result = mutableListOf<AccessibilityNodeInfo>()
+        try {
+            windows?.forEach { win ->
+                val r = win.root
+                if (r != null) result.add(r)
+            }
+        } catch (_: Exception) {
+        }
+        val active = rootInActiveWindow
+        if (active != null && result.none { it == active }) {
+            result.add(0, active)
+        }
+        return result
+    }
+
+    private fun getInstagramRoot(): AccessibilityNodeInfo? {
+        val roots = getAllRoots()
+        return roots.firstOrNull {
+            it.packageName?.toString()?.lowercase()?.contains("instagram") == true
+        } ?: rootInActiveWindow
+    }
+
+    private fun isShareSheetVisible(): Boolean {
+        for (root in getAllRoots()) {
+            val pkg = root.packageName?.toString()?.lowercase() ?: ""
+            if (pkg.contains("linktag")) continue
+            if (hasNodeMatching(root, shareSheetSignatureKeywords)) {
+                return true
+            }
+        }
+        return false
     }
 
     /**
@@ -136,9 +209,11 @@ class LinkAccessibilityService : AccessibilityService() {
         val pkg = root.packageName?.toString()?.lowercase() ?: ""
 
         // 2. If a "Copy link" option is already visible on screen (sheet already open), tap it!
-        if (clickNodeMatching(root, copyLinkKeywords)) {
-            finishAfterCopyClick(pkg = pkg, sheetWasOpen = true)
-            return
+        for (winRoot in getAllRoots()) {
+            if (clickNodeMatching(winRoot, copyLinkKeywords)) {
+                finishAfterCopyClick(pkg = pkg, sheetWasOpen = true)
+                return
+            }
         }
 
         // 3. Otherwise tap Share / Send first, then wait for the bottom sheet and tap Copy link.
@@ -160,14 +235,16 @@ class LinkAccessibilityService : AccessibilityService() {
 
     private fun waitForCopyLinkAndOpen(attempt: Int, pkg: String) {
         handler.postDelayed({
-            val currentRoot = rootInActiveWindow
-            if (currentRoot != null && clickNodeMatching(currentRoot, copyLinkKeywords)) {
-                finishAfterCopyClick(pkg = pkg, sheetWasOpen = true)
-                return@postDelayed
+            for (winRoot in getAllRoots()) {
+                if (clickNodeMatching(winRoot, copyLinkKeywords)) {
+                    finishAfterCopyClick(pkg = pkg, sheetWasOpen = true)
+                    return@postDelayed
+                }
             }
 
-            if (attempt < 5) {
+            if (attempt < 6) {
                 // On Instagram DM/share sheets, sometimes a second tap on "Share" opens the system sheet.
+                val currentRoot = rootInActiveWindow
                 if (attempt == 2 && pkg.contains("instagram") && currentRoot != null) {
                     clickNodeMatching(currentRoot, shareKeywords)
                 }
@@ -176,69 +253,181 @@ class LinkAccessibilityService : AccessibilityService() {
                 showToast("گزینه کپی لینک خودکار پیدا نشد؛ دستی کپی کنید یا از منوی Share بزنید.")
                 openQuickTag(initialUrl = null, fromClipboard = true, didUnsave = false)
             }
-        }, 380)
+        }, 360)
     }
 
     /**
      * After tapping Copy link:
-     * 1. Optionally dismiss the Share/Copy bottom sheet (GLOBAL_ACTION_BACK).
-     * 2. On Instagram, optionally remove the post from Saved/Favorites ONLY if it is already saved.
-     * 3. Launch QuickTagActivity (either silent auto-save or manual popup).
+     * 1. Wait briefly so Instagram writes the URL to clipboard.
+     * 2. Reliably dismiss the "Add to story / Copy link" bottom sheet (checking ALL windows,
+     *    retrying Back, and tapping the dimmed backdrop if needed — never leaving the post).
+     * 3. On Instagram, safely unsave ONLY if the post/reel is currently saved/favorited
+     *    (including when Save is tucked inside the Reels 3-dot More menu).
+     * 4. Launch QuickTagActivity (silent Auto-Save or manual popup).
      */
     private fun finishAfterCopyClick(pkg: String, sheetWasOpen: Boolean) {
         val shouldClose = sheetWasOpen && store.shouldAutoCloseSheet()
         val shouldUnsave = pkg.contains("instagram") && store.shouldAutoUnsave()
 
-        val afterCloseDelay = if (shouldClose) 420L else 280L
-
         handler.postDelayed({
             if (shouldClose) {
+                dismissShareSheetStep(attempt = 0) {
+                    proceedToOptionalUnsave(shouldUnsave)
+                }
+            } else {
+                proceedToOptionalUnsave(shouldUnsave)
+            }
+        }, 420L)
+    }
+
+    private fun dismissShareSheetStep(attempt: Int, onDone: () -> Unit) {
+        val sheetOpen = isShareSheetVisible()
+        if (!sheetOpen || attempt >= 4) {
+            handler.postDelayed(onDone, if (attempt > 0) 260L else 100L)
+            return
+        }
+
+        when (attempt) {
+            0 -> {
+                // Attempt 1: click Instagram sheet backdrop view if exposed, else GLOBAL_ACTION_BACK.
+                if (!tryClickSheetBackdrop()) {
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                }
+            }
+
+            1 -> {
+                // Attempt 2: global Back if the sheet is still visible.
                 performGlobalAction(GLOBAL_ACTION_BACK)
             }
 
-            if (shouldUnsave) {
-                handler.postDelayed({
-                    val unsaved = tryUnsaveInstagramIfSaved(rootInActiveWindow)
-                    handler.postDelayed({
-                        openQuickTag(
-                            initialUrl = null,
-                            fromClipboard = true,
-                            didUnsave = unsaved
-                        )
-                    }, if (unsaved) 180L else 80L)
-                }, afterCloseDelay)
-            } else {
-                handler.postDelayed({
-                    openQuickTag(
-                        initialUrl = null,
-                        fromClipboard = true,
-                        didUnsave = false
-                    )
-                }, afterCloseDelay)
+            2 -> {
+                // Attempt 3: tap the dimmed upper area above the bottom sheet (safe, won't exit post).
+                dispatchBackdropTap()
             }
-        }, 280L)
+
+            else -> {
+                // Final gentle Back retry only if sheet signature is unmistakably still visible.
+                performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+        }
+
+        handler.postDelayed({
+            dismissShareSheetStep(attempt + 1, onDone)
+        }, 380L)
+    }
+
+    private fun tryClickSheetBackdrop(): Boolean {
+        val ids = listOf(
+            "com.instagram.android:id/touch_outside",
+            "com.instagram.android:id/bottom_sheet_background",
+            "com.instagram.android:id/modal_dim_background",
+            "com.instagram.android:id/drag_handle"
+        )
+        for (root in getAllRoots()) {
+            for (id in ids) {
+                val nodes = try {
+                    root.findAccessibilityNodeInfosByViewId(id)
+                } catch (_: Exception) {
+                    null
+                }
+                val match = nodes?.firstOrNull { it.isVisibleToUser && it.isClickable }
+                if (match != null && match.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun dispatchBackdropTap() {
+        val dm = resources.displayMetrics
+        val x = dm.widthPixels * 0.5f
+        val y = dm.heightPixels * 0.16f
+        val path = Path().apply {
+            moveTo(x, y)
+            lineTo(x + 2f, y + 2f)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 80))
+            .build()
+        dispatchGesture(gesture, null, null)
+    }
+
+    private fun proceedToOptionalUnsave(shouldUnsave: Boolean) {
+        if (!shouldUnsave) {
+            openQuickTag(initialUrl = null, fromClipboard = true, didUnsave = false)
+            return
+        }
+
+        val igRoot = getInstagramRoot()
+        when (tryUnsaveInstagramDirect(igRoot)) {
+            UnsaveResult.UNSAVED -> {
+                handler.postDelayed({
+                    openQuickTag(initialUrl = null, fromClipboard = true, didUnsave = true)
+                }, 180L)
+            }
+
+            UnsaveResult.NOT_SAVED -> {
+                // Confirmed Save button exists and is NOT saved -> do nothing!
+                openQuickTag(initialUrl = null, fromClipboard = true, didUnsave = false)
+            }
+
+            UnsaveResult.BUTTON_NOT_FOUND -> {
+                // On Instagram Reels, Save/Unsave is often hidden inside the 3-dot More menu.
+                if (igRoot != null && clickNodeMatching(igRoot, moreKeywords)) {
+                    handler.postDelayed({
+                        val menuRoot = getInstagramRoot()
+                        val menuResult = tryUnsaveInstagramInMenu(menuRoot)
+                        // Always close the 3-dot menu cleanly if we didn't close it by tapping.
+                        handler.postDelayed({
+                            if (menuResult != UnsaveResult.UNSAVED && menuRoot != null && hasNodeMatching(menuRoot, stateCheckedSaveKeywords)) {
+                                performGlobalAction(GLOBAL_ACTION_BACK)
+                            }
+                            handler.postDelayed({
+                                openQuickTag(
+                                    initialUrl = null,
+                                    fromClipboard = true,
+                                    didUnsave = menuResult == UnsaveResult.UNSAVED
+                                )
+                            }, 180L)
+                        }, 240L)
+                    }, 420L)
+                } else {
+                    openQuickTag(initialUrl = null, fromClipboard = true, didUnsave = false)
+                }
+            }
+        }
+    }
+
+    private enum class UnsaveResult {
+        UNSAVED,
+        NOT_SAVED,
+        BUTTON_NOT_FOUND
     }
 
     /**
-     * Strictly removes a post from Saved / Favorites ONLY when we have explicit evidence
-     * that it is ALREADY saved/favorited. Never saves an unsaved post.
+     * Checks visible Instagram Post/Reel screen for the Save/Bookmark button using BOTH
+     * explicit labels and Instagram resource IDs + selected/checked state on node or parent.
+     * NEVER saves an unsaved post.
      */
-    private fun tryUnsaveInstagramIfSaved(root: AccessibilityNodeInfo?): Boolean {
-        if (root == null) return false
+    private fun tryUnsaveInstagramDirect(root: AccessibilityNodeInfo?): UnsaveResult {
+        if (root == null) return UnsaveResult.BUTTON_NOT_FOUND
 
         // Pass 1: Explicit "Remove from saved / Unsave / Remove from favorites" labels.
         if (clickNodeMatching(root, explicitUnsaveKeywords)) {
-            return true
+            return UnsaveResult.UNSAVED
         }
 
-        // Pass 2: Check state-aware Save/Bookmark/Favorite nodes.
+        // Pass 2: Scan for Bookmark/Save button by resourceId OR text/contentDescription.
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
+        var sawUnsavedSaveButton = false
 
         while (queue.isNotEmpty()) {
             val node = queue.removeFirst()
             if (!node.isVisibleToUser) continue
 
+            val resId = node.viewIdResourceName?.lowercase().orEmpty()
             val text = node.text?.toString()?.lowercase()?.trim().orEmpty()
             val desc = node.contentDescription?.toString()?.lowercase()?.trim().orEmpty()
             val stateDesc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -247,38 +436,116 @@ class LinkAccessibilityService : AccessibilityService() {
                 ""
             }
             val combined = "$text $desc".trim()
-            val isSaveControl = combined.isNotEmpty() && stateCheckedSaveKeywords.any { kw ->
+
+            val isSaveById = saveResourceIdHints.any { hint -> resId.contains(hint) }
+            val isSaveByLabel = combined.isNotEmpty() && stateCheckedSaveKeywords.any { kw ->
                 combined == kw || combined.contains(kw)
             }
+            val isRemoveOnlySaveId = isSaveById && (combined.contains("remove") || combined.contains("حذف"))
 
-            if (isSaveControl) {
-                val explicitSavedState = node.isSelected ||
-                    node.isChecked ||
-                    stateDesc.contains("selected") ||
-                    stateDesc.contains("checked") ||
-                    stateDesc.contains("saved") ||
-                    stateDesc.contains("انتخاب") ||
-                    stateDesc.contains("ذخیره شده") ||
-                    alreadySavedWordHints.any { hint -> combined.contains(hint) }
+            if (isSaveById || isSaveByLabel) {
+                val parent = node.parent
+                val parentSelected = parent?.isSelected == true || parent?.isChecked == true
+                val isMarkedSaved =
+                    isRemoveOnlySaveId ||
+                        node.isSelected ||
+                        node.isChecked ||
+                        parentSelected ||
+                        stateDesc.contains("selected") ||
+                        stateDesc.contains("checked") ||
+                        stateDesc.contains("saved") ||
+                        stateDesc.contains("انتخاب") ||
+                        stateDesc.contains("ذخیره شده") ||
+                        (isSaveById && alreadySavedWordHints.any { combined.contains(it) }) ||
+                        alreadySavedWordHints.any { hint ->
+                            hint != "remove" && hint != "حذف" && combined.contains(hint)
+                        }
 
-                // Extra safety: ignore generic "Save" / "Add to Saved" without selected state!
-                val looksLikeUnsavedPrompt =
-                    combined.contains("add to saved") ||
-                        combined.contains("add to favorites") ||
-                        combined.contains("افزودن به ذخیره") ||
-                        combined.contains("افزودن به علاقه‌مندی")
+                val looksUnsaved = unsavedExactLabels.any { combined.contains(it) } ||
+                    (combined == "save" && !node.isSelected && !node.isChecked && !parentSelected && stateDesc.isEmpty()) ||
+                    (combined == "ذخیره" && !node.isSelected && !node.isChecked && !parentSelected && stateDesc.isEmpty())
 
-                if (explicitSavedState && !looksLikeUnsavedPrompt) {
+                if (isMarkedSaved && !looksUnsaved) {
                     var clickable: AccessibilityNodeInfo? = node
                     while (clickable != null && !clickable.isClickable) {
                         clickable = clickable.parent
                     }
                     if (clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) {
-                        return true
+                        return UnsaveResult.UNSAVED
                     }
+                } else {
+                    sawUnsavedSaveButton = true
                 }
             }
 
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+
+        return if (sawUnsavedSaveButton) UnsaveResult.NOT_SAVED else UnsaveResult.BUTTON_NOT_FOUND
+    }
+
+    /**
+     * Checks inside Instagram's 3-dot More menu (used on Reels where Save is hidden inside it).
+     */
+    private fun tryUnsaveInstagramInMenu(root: AccessibilityNodeInfo?): UnsaveResult {
+        if (root == null) return UnsaveResult.BUTTON_NOT_FOUND
+        if (clickNodeMatching(root, explicitUnsaveKeywords)) {
+            return UnsaveResult.UNSAVED
+        }
+        val exactSavedMenuLabels = listOf(
+            "saved",
+            "remove",
+            "unsave",
+            "ذخیره‌شده",
+            "ذخیره شده"
+        )
+        if (clickNodeExact(root, exactSavedMenuLabels)) {
+            return UnsaveResult.UNSAVED
+        }
+        if (hasNodeMatching(root, stateCheckedSaveKeywords)) {
+            return UnsaveResult.NOT_SAVED
+        }
+        return UnsaveResult.BUTTON_NOT_FOUND
+    }
+
+    private fun hasNodeMatching(root: AccessibilityNodeInfo, keywords: List<String>): Boolean {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            if (!node.isVisibleToUser) continue
+            val text = node.text?.toString()?.lowercase()?.trim().orEmpty()
+            val desc = node.contentDescription?.toString()?.lowercase()?.trim().orEmpty()
+            val combined = "$text $desc".trim()
+            if (combined.isNotEmpty() && keywords.any { combined == it || combined.contains(it) }) {
+                return true
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return false
+    }
+
+    private fun clickNodeExact(root: AccessibilityNodeInfo, exactKeywords: List<String>): Boolean {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            if (!node.isVisibleToUser) continue
+            val text = node.text?.toString()?.lowercase()?.trim().orEmpty()
+            val desc = node.contentDescription?.toString()?.lowercase()?.trim().orEmpty()
+            if (exactKeywords.any { kw -> text == kw || desc == kw }) {
+                var clickable: AccessibilityNodeInfo? = node
+                while (clickable != null && !clickable.isClickable) {
+                    clickable = clickable.parent
+                }
+                if (clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) {
+                    return true
+                }
+            }
             for (i in 0 until node.childCount) {
                 node.getChild(i)?.let { queue.add(it) }
             }
