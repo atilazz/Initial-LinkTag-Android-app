@@ -30,6 +30,8 @@
             android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTop"
+            android:noHistory="true"
+            android:taskAffinity=""
             android:theme="@style/Theme.LinkTag.Overlay"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>

@@ -198,7 +198,9 @@ class FloatingOverlayService : Service() {
     private fun openClipboardQuickTag(autoSave: Boolean) {
         val intent = Intent(this, QuickTagActivity::class.java).apply {
             action = QuickTagActivity.ACTION_QUICK_TAG
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                Intent.FLAG_ACTIVITY_NO_ANIMATION
             putExtra(QuickTagActivity.EXTRA_READ_CLIPBOARD, true)
             putExtra(QuickTagActivity.EXTRA_AUTO_SAVE, autoSave)
         }

@@ -373,28 +373,8 @@ class LinkAccessibilityService : AccessibilityService() {
             }
 
             UnsaveResult.BUTTON_NOT_FOUND -> {
-                // On Instagram Reels, Save/Unsave is often hidden inside the 3-dot More menu.
-                if (igRoot != null && clickNodeMatching(igRoot, moreKeywords)) {
-                    handler.postDelayed({
-                        val menuRoot = getInstagramRoot()
-                        val menuResult = tryUnsaveInstagramInMenu(menuRoot)
-                        // Always close the 3-dot menu cleanly if we didn't close it by tapping.
-                        handler.postDelayed({
-                            if (menuResult != UnsaveResult.UNSAVED && menuRoot != null && hasNodeMatching(menuRoot, stateCheckedSaveKeywords)) {
-                                performGlobalAction(GLOBAL_ACTION_BACK)
-                            }
-                            handler.postDelayed({
-                                openQuickTag(
-                                    initialUrl = null,
-                                    fromClipboard = true,
-                                    didUnsave = menuResult == UnsaveResult.UNSAVED
-                                )
-                            }, 180L)
-                        }, 240L)
-                    }, 420L)
-                } else {
-                    openQuickTag(initialUrl = null, fromClipboard = true, didUnsave = false)
-                }
+                // Avoid opening extra 3-dot menus on feed posts; continue straight to save/return.
+                openQuickTag(initialUrl = null, fromClipboard = true, didUnsave = false)
             }
         }
     }
@@ -614,7 +594,9 @@ class LinkAccessibilityService : AccessibilityService() {
     ) {
         val intent = Intent(this, QuickTagActivity::class.java).apply {
             action = QuickTagActivity.ACTION_QUICK_TAG
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                Intent.FLAG_ACTIVITY_NO_ANIMATION
             if (!initialUrl.isNullOrBlank()) {
                 putExtra(QuickTagActivity.EXTRA_URL, initialUrl)
             }

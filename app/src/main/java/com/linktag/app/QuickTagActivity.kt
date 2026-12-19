@@ -118,7 +118,7 @@ class QuickTagActivity : AppCompatActivity() {
         }
     }
 
-    private fun readClipboardIntoInput(tryAutoSave: Boolean = false) {
+    private fun readClipboardIntoInput(tryAutoSave: Boolean = false, allowRetry: Boolean = true) {
         val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
         val extracted = UrlFormatter.extractFirstUrl(clipText)
@@ -128,10 +128,24 @@ class QuickTagActivity : AppCompatActivity() {
             if (tryAutoSave) {
                 performAutoSave(extracted)
             }
+        } else if (tryAutoSave && allowRetry) {
+            etUrl.postDelayed({
+                if (!isFinishing && !isDestroyed) {
+                    readClipboardIntoInput(tryAutoSave = true, allowRetry = false)
+                }
+            }, 240L)
         } else if (etUrl.text.isNullOrBlank() && !clipText.isNullOrBlank()) {
             val trimmed = clipText.trim()
             etUrl.setText(trimmed)
             updatePreview()
+        }
+    }
+
+    private fun closeAndReturn() {
+        try {
+            finishAndRemoveTask()
+        } catch (_: Exception) {
+            finish()
         }
     }
 
@@ -160,7 +174,7 @@ class QuickTagActivity : AppCompatActivity() {
             "خودکار ذخیره شد: ${saved.formattedOutput()}$suffix",
             Toast.LENGTH_SHORT
         ).show()
-        finish()
+        closeAndReturn()
     }
 
     private fun setupListeners() {
@@ -186,7 +200,7 @@ class QuickTagActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btnQuickCancel).setOnClickListener {
-            finish()
+            closeAndReturn()
         }
 
         findViewById<Button>(R.id.btnQuickPaste).setOnClickListener {
@@ -333,7 +347,7 @@ class QuickTagActivity : AppCompatActivity() {
         } else {
             Toast.makeText(this, "ذخیره شد: ${saved.formattedOutput()}", Toast.LENGTH_SHORT).show()
         }
-        finish()
+        closeAndReturn()
     }
 
     private fun showAddCategoryDialog() {
