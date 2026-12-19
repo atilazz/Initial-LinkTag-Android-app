@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LinkTag</string>
+    <string name="accessibility_service_label">LinkTag — کپی هوشمند لینک</string>
+    <string name="accessibility_service_desc">فقط هنگام لمس دکمه شناور، گزینه Share و Copy Link پست در اینستاگرام، ایکس و یوتیوب را لمس می‌کند و لینک را برای کدگذاری آماده می‌کند.</string>
+</resources>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="canvas">#F8FAFC</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_alt">#F1F5F9</color>
+    <color name="border_subtle">#E2E8F0</color>
+    <color name="ink_primary">#0F172A</color>
+    <color name="text_muted">#64748B</color>
+    <color name="accent_teal">#0D9488</color>
+    <color name="accent_teal_dark">#0F766E</color>
+    <color name="danger">#DC2626</color>
+    <color name="white">#FFFFFF</color>
+    <color name="scrim">#800F172A</color>
+</resources>
