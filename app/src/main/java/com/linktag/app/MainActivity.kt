@@ -423,11 +423,9 @@ class MainActivity : AppCompatActivity() {
         adapter.submitData(filtered, categories)
         tvCountLabel.text = "${filtered.size} لینک"
         tvEmptyState.text = if (isViewingDatabase) {
-            "دیتابیس داخلی خالی است.
-هر لینک جدیدی که ذخیره کنید به صورت خودکار اینجا ثبت می‌شود."
+            "دیتابیس داخلی خالی است.\nهر لینک جدیدی که ذخیره کنید به صورت خودکار اینجا ثبت می‌شود."
         } else {
-            "لیست فعلی خالی است.
-لینک‌های قبلی همچنان داخل تب «دیتابیس اصلی» برای جلوگیری از تکرار ذخیره شده‌اند."
+            "لیست فعلی خالی است.\nلینک‌های قبلی همچنان داخل تب «دیتابیس اصلی» برای جلوگیری از تکرار ذخیره شده‌اند."
         }
         tvEmptyState.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
         recyclerLinks.visibility = if (filtered.isEmpty()) View.GONE else View.VISIBLE
