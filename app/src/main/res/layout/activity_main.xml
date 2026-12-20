@@ -293,14 +293,29 @@
             android:textSize="12sp" />
 
         <Button
+            android:id="@+id/btnRemoveDuplicates"
+            style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="8dp"
+            android:text="حذف تکراری"
+            android:textColor="@color/text_muted"
+            android:textSize="11sp" />
+
+        <Button
             android:id="@+id/btnCopyAll"
             style="@style/Widget.MaterialComponents.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="34dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="8dp"
             android:text="کپی همه"
-            android:textSize="12sp" />
+            android:textSize="11sp" />
 
         <Button
             android:id="@+id/btnShareExport"
@@ -309,8 +324,10 @@
             android:layout_height="34dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="8dp"
             android:text="خروجی متن"
-            android:textSize="12sp" />
+            android:textSize="11sp" />
     </LinearLayout>
 
     <TextView

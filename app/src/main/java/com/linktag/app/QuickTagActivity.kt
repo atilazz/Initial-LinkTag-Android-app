@@ -26,8 +26,10 @@ class QuickTagActivity : AppCompatActivity() {
         const val ACTION_QUICK_TAG = "com.linktag.app.ACTION_QUICK_TAG"
         const val EXTRA_URL = "extra_url"
         const val EXTRA_READ_CLIPBOARD = "extra_read_clipboard"
+        const val EXTRA_FRESH_COPY = "extra_fresh_copy"
         const val EXTRA_AUTO_SAVE = "extra_auto_save"
         const val EXTRA_DID_UNSAVE = "extra_did_unsave"
+        private const val CLIP_LABEL_OUTPUT = "LinkTag_Out"
     }
 
     private lateinit var store: LinkTagStore
@@ -42,6 +44,7 @@ class QuickTagActivity : AppCompatActivity() {
     private var shouldReadClipboardOnFocus = false
     private var didReadClipboardOnce = false
     private var autoSaveMode = false
+    private var fromFreshCopy = false
     private var didUnsavePost = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,6 +56,7 @@ class QuickTagActivity : AppCompatActivity() {
         selectedCode = store.getLastCode()
         autoSaveMode = intent?.getBooleanExtra(EXTRA_AUTO_SAVE, store.isAutoSaveEnabled())
             ?: store.isAutoSaveEnabled()
+        fromFreshCopy = intent?.getBooleanExtra(EXTRA_FRESH_COPY, false) ?: false
         didUnsavePost = intent?.getBooleanExtra(EXTRA_DID_UNSAVE, false) ?: false
 
         etUrl = findViewById(R.id.etQuickUrl)
@@ -76,6 +80,7 @@ class QuickTagActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         didReadClipboardOnce = false
         autoSaveMode = intent.getBooleanExtra(EXTRA_AUTO_SAVE, store.isAutoSaveEnabled())
+        fromFreshCopy = intent.getBooleanExtra(EXTRA_FRESH_COPY, false)
         didUnsavePost = intent.getBooleanExtra(EXTRA_DID_UNSAVE, false)
         handleIncomingIntent(intent)
         if (!isFinishing) updatePreview()
@@ -86,7 +91,7 @@ class QuickTagActivity : AppCompatActivity() {
         // Android 10+ allows reading clipboard only when activity window has focus.
         if (hasFocus && shouldReadClipboardOnFocus && !didReadClipboardOnce) {
             didReadClipboardOnce = true
-            readClipboardIntoInput(tryAutoSave = autoSaveMode)
+            readClipboardIntoInput(tryAutoSave = autoSaveMode, retriesLeft = 3)
         }
     }
 
@@ -118,9 +123,32 @@ class QuickTagActivity : AppCompatActivity() {
         }
     }
 
-    private fun readClipboardIntoInput(tryAutoSave: Boolean = false, allowRetry: Boolean = true) {
+    private fun readClipboardIntoInput(tryAutoSave: Boolean = false, retriesLeft: Int = 0) {
         val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+        val clip = cm.primaryClip
+        val clipLabel = clip?.description?.label?.toString()
+        val clipText = clip?.getItemAt(0)?.coerceToText(this)?.toString()
+        val isOwnPreviousOutput = clipLabel == CLIP_LABEL_OUTPUT
+
+        // When invoked right after clicking Instagram "Copy link", reject our own previous output!
+        if (fromFreshCopy && isOwnPreviousOutput) {
+            if (retriesLeft > 0) {
+                etUrl.postDelayed({
+                    if (!isFinishing && !isDestroyed) {
+                        readClipboardIntoInput(tryAutoSave = tryAutoSave, retriesLeft = retriesLeft - 1)
+                    }
+                }, 280L)
+                return
+            }
+            Toast.makeText(
+                applicationContext,
+                "لینک جدید کپی نشد (کلیپ‌بورد هنوز لینک قبلی بود)",
+                Toast.LENGTH_SHORT
+            ).show()
+            closeAndReturn()
+            return
+        }
+
         val extracted = UrlFormatter.extractFirstUrl(clipText)
         if (!extracted.isNullOrBlank()) {
             etUrl.setText(extracted)
@@ -128,12 +156,19 @@ class QuickTagActivity : AppCompatActivity() {
             if (tryAutoSave) {
                 performAutoSave(extracted)
             }
-        } else if (tryAutoSave && allowRetry) {
+        } else if ((tryAutoSave || fromFreshCopy) && retriesLeft > 0) {
             etUrl.postDelayed({
                 if (!isFinishing && !isDestroyed) {
-                    readClipboardIntoInput(tryAutoSave = true, allowRetry = false)
+                    readClipboardIntoInput(tryAutoSave = tryAutoSave, retriesLeft = retriesLeft - 1)
                 }
-            }, 240L)
+            }, 280L)
+        } else if (tryAutoSave) {
+            Toast.makeText(
+                applicationContext,
+                "لینکی در کلیپ‌بورد پیدا نشد",
+                Toast.LENGTH_SHORT
+            ).show()
+            closeAndReturn()
         } else if (etUrl.text.isNullOrBlank() && !clipText.isNullOrBlank()) {
             val trimmed = clipText.trim()
             etUrl.setText(trimmed)
@@ -158,20 +193,30 @@ class QuickTagActivity : AppCompatActivity() {
         val clean = UrlFormatter.cleanUrl(rawUrl, store.shouldStripProtocol())
         if (clean.isBlank()) return
 
-        val saved = store.addLink(
+        val result = store.addLinkIfNew(
             rawUrl = rawUrl,
             cleanUrl = clean,
             code = code,
             categoryId = catId
         )
 
+        if (result.isDuplicate) {
+            Toast.makeText(
+                applicationContext,
+                "تکراری است؛ ذخیره نشد (کد ${result.link.code})",
+                Toast.LENGTH_SHORT
+            ).show()
+            closeAndReturn()
+            return
+        }
+
         val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("LinkTag", saved.formattedOutput()))
+        cm.setPrimaryClip(ClipData.newPlainText(CLIP_LABEL_OUTPUT, result.link.formattedOutput()))
 
         val suffix = if (didUnsavePost) " · از Save خارج شد" else ""
         Toast.makeText(
             applicationContext,
-            "خودکار ذخیره شد: ${saved.formattedOutput()}$suffix",
+            "خودکار ذخیره شد: ${result.link.formattedOutput()}$suffix",
             Toast.LENGTH_SHORT
         ).show()
         closeAndReturn()
@@ -333,19 +378,28 @@ class QuickTagActivity : AppCompatActivity() {
         }
 
         val clean = UrlFormatter.cleanUrl(extracted, switchStrip.isChecked)
-        val saved = store.addLink(
+        val result = store.addLinkIfNew(
             rawUrl = extracted,
             cleanUrl = clean,
             code = selectedCode,
             categoryId = selectedCategoryId
         )
 
+        if (result.isDuplicate) {
+            Toast.makeText(
+                this,
+                "تکراری است؛ قبلاً با کد ${result.link.code} ذخیره شده",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
         if (copyToClipboard) {
             val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("LinkTag", saved.formattedOutput()))
-            Toast.makeText(this, "ذخیره و کپی شد: ${saved.formattedOutput()}", Toast.LENGTH_SHORT).show()
+            cm.setPrimaryClip(ClipData.newPlainText(CLIP_LABEL_OUTPUT, result.link.formattedOutput()))
+            Toast.makeText(this, "ذخیره و کپی شد: ${result.link.formattedOutput()}", Toast.LENGTH_SHORT).show()
         } else {
-            Toast.makeText(this, "ذخیره شد: ${saved.formattedOutput()}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "ذخیره شد: ${result.link.formattedOutput()}", Toast.LENGTH_SHORT).show()
         }
         closeAndReturn()
     }

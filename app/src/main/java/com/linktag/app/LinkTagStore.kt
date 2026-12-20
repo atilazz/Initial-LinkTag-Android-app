@@ -211,7 +211,30 @@ class LinkTagStore(context: Context) {
         prefs.edit().putString(KEY_LINKS, arr.toString()).apply()
     }
 
-    fun addLink(rawUrl: String, cleanUrl: String, code: Int, categoryId: String): SavedLink {
+    data class SaveResult(
+        val link: SavedLink,
+        val isDuplicate: Boolean
+    )
+
+    fun normalizeForDedup(url: String): String {
+        val cleaned = UrlFormatter.cleanUrl(url.trim(), stripProtocolAndWww = true)
+        val withoutFragment = cleaned.substringBefore('#')
+        return withoutFragment.trim().lowercase().trimEnd('/')
+    }
+
+    fun findDuplicate(cleanUrl: String): SavedLink? {
+        val key = normalizeForDedup(cleanUrl)
+        if (key.isBlank()) return null
+        return getLinks().firstOrNull { normalizeForDedup(it.cleanUrl) == key }
+    }
+
+    fun hasDuplicateUrl(cleanUrl: String): Boolean = findDuplicate(cleanUrl) != null
+
+    fun addLinkIfNew(rawUrl: String, cleanUrl: String, code: Int, categoryId: String): SaveResult {
+        val existing = findDuplicate(cleanUrl)
+        if (existing != null) {
+            return SaveResult(link = existing, isDuplicate = true)
+        }
         val item = SavedLink(
             id = UUID.randomUUID().toString(),
             rawUrl = rawUrl,
@@ -229,7 +252,28 @@ class LinkTagStore(context: Context) {
         }
         setLastCode(code)
         setLastCategoryId(categoryId)
-        return item
+        return SaveResult(link = item, isDuplicate = false)
+    }
+
+    fun addLink(rawUrl: String, cleanUrl: String, code: Int, categoryId: String): SavedLink {
+        return addLinkIfNew(rawUrl, cleanUrl, code, categoryId).link
+    }
+
+    fun removeDuplicates(): Int {
+        val current = getLinks()
+        val seen = HashSet<String>()
+        val unique = mutableListOf<SavedLink>()
+        for (item in current) {
+            val key = normalizeForDedup(item.cleanUrl)
+            if (key.isBlank() || seen.add(key)) {
+                unique.add(item)
+            }
+        }
+        val removed = current.size - unique.size
+        if (removed > 0) {
+            saveLinks(unique)
+        }
+        return removed
     }
 
     fun updateLink(id: String, newCode: Int, newCategoryId: String) {

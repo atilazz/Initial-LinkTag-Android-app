@@ -46,15 +46,44 @@ class LinkAccessibilityService : AccessibilityService() {
             "ارسال به"
         )
 
-        private val shareKeywords = listOf(
-            "share",
-            "send",
+        private val shareExactKeywords = listOf(
             "send post",
+            "send reel",
+            "share post",
+            "share reel",
+            "share",
             "share via",
+            "اشتراک",
+            "اشتراک‌گذاری",
+            "هم‌رسانی",
+            "همرسانی"
+        )
+
+        private val shareKeywords = listOf(
+            "send post",
+            "send reel",
+            "share post",
+            "share reel",
+            "share",
+            "share via",
+            "send",
             "اشتراک",
             "هم‌رسانی",
             "همرسانی",
             "ارسال"
+        )
+
+        private val dmBlacklistKeywords = listOf(
+            "direct",
+            "inbox",
+            "messenger",
+            "message",
+            "messages",
+            "chat",
+            "unread",
+            "دایرکت",
+            "پیام",
+            "چت"
         )
 
         private val moreKeywords = listOf(
@@ -219,8 +248,7 @@ class LinkAccessibilityService : AccessibilityService() {
 
         val root = rootInActiveWindow
         if (root == null) {
-            showToast("صفحه فعال قابل خواندن نیست. از دکمه «از کلیپ‌بورد» استفاده کنید.")
-            openQuickTag(initialUrl = null, fromClipboard = true, didUnsave = false)
+            showToast("صفحه فعال قابل خواندن نیست؛ یک بار دوباره بزنید.")
             return
         }
 
@@ -229,7 +257,12 @@ class LinkAccessibilityService : AccessibilityService() {
         if (!browserUrl.isNullOrBlank()) {
             val extracted = UrlFormatter.extractFirstUrl(browserUrl)
             if (extracted != null) {
-                openQuickTag(initialUrl = extracted, fromClipboard = false, didUnsave = false)
+                openQuickTag(
+                    initialUrl = extracted,
+                    fromClipboard = false,
+                    fromFreshCopy = true,
+                    didUnsave = false
+                )
                 return
             }
         }
@@ -238,14 +271,14 @@ class LinkAccessibilityService : AccessibilityService() {
 
         // 2. If a "Copy link" option is already visible on screen (sheet already open), tap it!
         for (winRoot in getAllRoots()) {
-            if (clickNodeMatching(winRoot, copyLinkKeywords)) {
+            if (clickCopyLinkButton(winRoot)) {
                 finishAfterCopyClick(pkg = pkg, sheetWasOpen = true)
                 return
             }
         }
 
-        // 3. Otherwise tap Share / Send first, then wait for the bottom sheet and tap Copy link.
-        if (clickNodeMatching(root, shareKeywords)) {
+        // 3. Otherwise tap the active post/reel's Share button (avoiding top DM bar & bottom nav).
+        if (clickShareButton(root)) {
             waitForCopyLinkAndOpen(attempt = 0, pkg = pkg)
             return
         }
@@ -256,42 +289,39 @@ class LinkAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 5. Graceful fallback (e.g., plain DM chat screen): open QuickTag reading current clipboard.
-        showToast("دکمه Share روی این صفحه پیدا نشد؛ از کلیپ‌بورد خوانده شد.")
-        openQuickTag(initialUrl = null, fromClipboard = true, didUnsave = false)
+        // Do NOT read stale clipboard silently — that caused duplicate re-saves of the previous post!
+        showToast("دکمه Share روی این پست پیدا نشد؛ یک بار دستی Copy Link بزنید.")
     }
 
     private fun waitForCopyLinkAndOpen(attempt: Int, pkg: String) {
         handler.postDelayed({
             for (winRoot in getAllRoots()) {
-                if (clickNodeMatching(winRoot, copyLinkKeywords)) {
+                if (clickCopyLinkButton(winRoot)) {
                     finishAfterCopyClick(pkg = pkg, sheetWasOpen = true)
                     return@postDelayed
                 }
             }
 
-            if (attempt < 6) {
-                // On Instagram DM/share sheets, sometimes a second tap on "Share" opens the system sheet.
+            if (attempt < 7) {
+                // Only re-tap Share if the bottom sheet isn't already open.
                 val currentRoot = rootInActiveWindow
-                if (attempt == 2 && pkg.contains("instagram") && currentRoot != null) {
-                    clickNodeMatching(currentRoot, shareKeywords)
+                if (attempt == 2 && pkg.contains("instagram") && currentRoot != null && !isShareSheetVisible()) {
+                    clickShareButton(currentRoot)
                 }
                 waitForCopyLinkAndOpen(attempt + 1, pkg)
             } else {
-                showToast("گزینه کپی لینک خودکار پیدا نشد؛ دستی کپی کنید یا از منوی Share بزنید.")
-                openQuickTag(initialUrl = null, fromClipboard = true, didUnsave = false)
+                // Never fall back to re-saving the old clipboard link!
+                showToast("گزینه Copy Link پیدا نشد؛ لینک جدیدی ذخیره نشد.")
             }
         }, 360)
     }
 
     /**
      * After tapping Copy link:
-     * 1. Wait briefly so Instagram writes the URL to clipboard.
-     * 2. Reliably dismiss the "Add to story / Copy link" bottom sheet (checking ALL windows,
-     *    retrying Back, and tapping the dimmed backdrop if needed — never leaving the post).
-     * 3. On Instagram, safely unsave ONLY if the post/reel is currently saved/favorited
-     *    (including when Save is tucked inside the Reels 3-dot More menu).
-     * 4. Launch QuickTagActivity (silent Auto-Save or manual popup).
+     * 1. Wait 650ms so Android 16 / Instagram reliably flush the new URL to clipboard.
+     * 2. Reliably dismiss the "Add to story / Copy link" bottom sheet.
+     * 3. On Instagram, safely unsave ONLY if the post/reel is currently saved/favorited.
+     * 4. Launch QuickTagActivity with EXTRA_FRESH_COPY=true so stale output is rejected.
      */
     private fun finishAfterCopyClick(pkg: String, sheetWasOpen: Boolean) {
         val shouldClose = sheetWasOpen && store.shouldAutoCloseSheet()
@@ -305,7 +335,7 @@ class LinkAccessibilityService : AccessibilityService() {
             } else {
                 proceedToOptionalUnsave(shouldUnsave)
             }
-        }, 420L)
+        }, 650L)
     }
 
     private fun dismissShareSheetStep(attempt: Int, didSendBack: Boolean = false, onDone: () -> Unit) {
@@ -373,7 +403,7 @@ class LinkAccessibilityService : AccessibilityService() {
 
     private fun proceedToOptionalUnsave(shouldUnsave: Boolean) {
         if (!shouldUnsave) {
-            openQuickTag(initialUrl = null, fromClipboard = true, didUnsave = false)
+            openQuickTag(initialUrl = null, fromClipboard = true, fromFreshCopy = true, didUnsave = false)
             return
         }
 
@@ -381,18 +411,18 @@ class LinkAccessibilityService : AccessibilityService() {
         when (tryUnsaveInstagramDirect(igRoot)) {
             UnsaveResult.UNSAVED -> {
                 handler.postDelayed({
-                    openQuickTag(initialUrl = null, fromClipboard = true, didUnsave = true)
+                    openQuickTag(initialUrl = null, fromClipboard = true, fromFreshCopy = true, didUnsave = true)
                 }, 180L)
             }
 
             UnsaveResult.NOT_SAVED -> {
                 // Confirmed Save button exists and is NOT saved -> do nothing!
-                openQuickTag(initialUrl = null, fromClipboard = true, didUnsave = false)
+                openQuickTag(initialUrl = null, fromClipboard = true, fromFreshCopy = true, didUnsave = false)
             }
 
             UnsaveResult.BUTTON_NOT_FOUND -> {
                 // Avoid opening extra 3-dot menus on feed posts; continue straight to save/return.
-                openQuickTag(initialUrl = null, fromClipboard = true, didUnsave = false)
+                openQuickTag(initialUrl = null, fromClipboard = true, fromFreshCopy = true, didUnsave = false)
             }
         }
     }
@@ -569,6 +599,97 @@ class LinkAccessibilityService : AccessibilityService() {
         return null
     }
 
+    private fun clickCopyLinkButton(root: AccessibilityNodeInfo): Boolean {
+        val screenH = resources.displayMetrics.heightPixels
+        val minSheetTop = (screenH * 0.20f).toInt()
+        val rect = Rect()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var bestMatch: AccessibilityNodeInfo? = null
+
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            if (!node.isVisibleToUser) continue
+
+            val text = node.text?.toString()?.lowercase()?.trim().orEmpty()
+            val desc = node.contentDescription?.toString()?.lowercase()?.trim().orEmpty()
+            val combined = "$text $desc".trim()
+
+            if (combined.isNotEmpty() && copyLinkKeywords.any { kw -> combined == kw || combined.contains(kw) }) {
+                node.getBoundsInScreen(rect)
+                if (rect.top >= minSheetTop && rect.bottom > rect.top) {
+                    bestMatch = node
+                    break
+                }
+            }
+
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+
+        var clickable = bestMatch
+        while (clickable != null && !clickable.isClickable) {
+            clickable = clickable.parent
+        }
+        return clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+    }
+
+    private fun clickShareButton(root: AccessibilityNodeInfo): Boolean {
+        val screenH = resources.displayMetrics.heightPixels
+        val minTop = (screenH * 0.11f).toInt()
+        val maxBottom = (screenH * 0.94f).toInt()
+        val centerY = screenH * 0.55f
+        val rect = Rect()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+
+        var bestNode: AccessibilityNodeInfo? = null
+        var bestScore = Int.MIN_VALUE
+
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            if (!node.isVisibleToUser) continue
+
+            val text = node.text?.toString()?.lowercase()?.trim().orEmpty()
+            val desc = node.contentDescription?.toString()?.lowercase()?.trim().orEmpty()
+            val combined = "$text $desc".trim()
+
+            if (combined.isNotEmpty()) {
+                val isDmButton = dmBlacklistKeywords.any { combined.contains(it) }
+                val isExact = !isDmButton && shareExactKeywords.any { kw ->
+                    text == kw || desc == kw || combined == kw
+                }
+                val isContains = !isDmButton && shareKeywords.any { kw ->
+                    combined == kw || combined.contains(kw)
+                }
+
+                if (isExact || isContains) {
+                    node.getBoundsInScreen(rect)
+                    if (rect.top >= minTop && rect.bottom <= maxBottom && rect.bottom > rect.top) {
+                        val distFromCenter = kotlin.math.abs(rect.centerY() - centerY).toInt()
+                        val baseScore = if (isExact) 10000 else 5000
+                        val score = baseScore - distFromCenter
+                        if (score > bestScore) {
+                            bestScore = score
+                            bestNode = node
+                        }
+                    }
+                }
+            }
+
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+
+        var clickable = bestNode
+        while (clickable != null && !clickable.isClickable) {
+            clickable = clickable.parent
+        }
+        return clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+    }
+
     private fun clickNodeMatching(
         root: AccessibilityNodeInfo,
         keywords: List<String>
@@ -608,6 +729,7 @@ class LinkAccessibilityService : AccessibilityService() {
     private fun openQuickTag(
         initialUrl: String?,
         fromClipboard: Boolean,
+        fromFreshCopy: Boolean,
         didUnsave: Boolean
     ) {
         val intent = Intent(this, QuickTagActivity::class.java).apply {
@@ -619,6 +741,7 @@ class LinkAccessibilityService : AccessibilityService() {
                 putExtra(QuickTagActivity.EXTRA_URL, initialUrl)
             }
             putExtra(QuickTagActivity.EXTRA_READ_CLIPBOARD, fromClipboard)
+            putExtra(QuickTagActivity.EXTRA_FRESH_COPY, fromFreshCopy)
             putExtra(QuickTagActivity.EXTRA_AUTO_SAVE, store.isAutoSaveEnabled())
             putExtra(QuickTagActivity.EXTRA_DID_UNSAVE, didUnsave)
         }

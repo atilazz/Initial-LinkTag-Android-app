@@ -175,6 +175,16 @@ class MainActivity : AppCompatActivity() {
             showSetMaxCodeDialog()
         }
 
+        findViewById<Button>(R.id.btnRemoveDuplicates).setOnClickListener {
+            val removed = store.removeDuplicates()
+            if (removed > 0) {
+                refreshLinks()
+                Toast.makeText(this, "$removed لینک تکراری حذف شد", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "لینک تکراری پیدا نشد", Toast.LENGTH_SHORT).show()
+            }
+        }
+
         findViewById<Button>(R.id.btnCopyAll).setOnClickListener {
             val exported = store.buildGroupedExportText(activeCategoryFilterId)
             if (exported.isBlank()) {
