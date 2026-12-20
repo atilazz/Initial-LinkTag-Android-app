@@ -201,9 +201,14 @@ class QuickTagActivity : AppCompatActivity() {
         )
 
         if (result.isDuplicate) {
+            val where = if (result.source == LinkTagStore.DuplicateSource.DATABASE) {
+                "در دیتابیس اصلی"
+            } else {
+                "در لیست فعلی"
+            }
             Toast.makeText(
                 applicationContext,
-                "تکراری است؛ ذخیره نشد (کد ${result.link.code})",
+                "تکراری است ($where · کد ${result.link.code})",
                 Toast.LENGTH_SHORT
             ).show()
             closeAndReturn()
@@ -386,9 +391,14 @@ class QuickTagActivity : AppCompatActivity() {
         )
 
         if (result.isDuplicate) {
+            val where = if (result.source == LinkTagStore.DuplicateSource.DATABASE) {
+                "در دیتابیس اصلی"
+            } else {
+                "در لیست فعلی"
+            }
             Toast.makeText(
                 this,
-                "تکراری است؛ قبلاً با کد ${result.link.code} ذخیره شده",
+                "تکراری است؛ قبلاً $where با کد ${result.link.code} ذخیره شده",
                 Toast.LENGTH_LONG
             ).show()
             return

@@ -247,11 +247,58 @@
             android:textSize="12sp" />
     </LinearLayout>
 
+    <!-- Two-Section Switcher: Active Links vs Internal Database -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnTabActive"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_code_selected"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:paddingHorizontal="6dp"
+            android:text="لینک‌های فعلی (0)"
+            android:textColor="@color/white"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnTabDatabase"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_code_unselected"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:paddingHorizontal="6dp"
+            android:text="دیتابیس اصلی (0)"
+            android:textColor="@color/ink_primary"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tvSectionHint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="صف کاری امروز؛ با حذف تکی یا «حذف همه»، لینک‌ها داخل دیتابیس اصلی باقی می‌مانند."
+        android:textColor="@color/text_muted"
+        android:textSize="11sp" />
+
     <EditText
         android:id="@+id/etSearch"
         android:layout_width="match_parent"
         android:layout_height="42dp"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="6dp"
         android:background="@drawable/bg_input"
         android:hint="جستجو در لینک یا کد..."
         android:inputType="text"
@@ -274,7 +321,7 @@
             android:singleLine="true" />
     </HorizontalScrollView>
 
-    <!-- List Header & Export Actions -->
+    <!-- List Header & Export/Clear Actions -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -300,7 +347,7 @@
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:minWidth="0dp"
-            android:paddingHorizontal="8dp"
+            android:paddingHorizontal="6dp"
             android:text="حذف تکراری"
             android:textColor="@color/text_muted"
             android:textSize="11sp" />
@@ -313,7 +360,7 @@
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:minWidth="0dp"
-            android:paddingHorizontal="8dp"
+            android:paddingHorizontal="6dp"
             android:text="کپی همه"
             android:textSize="11sp" />
 
@@ -325,8 +372,21 @@
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:minWidth="0dp"
-            android:paddingHorizontal="8dp"
-            android:text="خروجی متن"
+            android:paddingHorizontal="6dp"
+            android:text="خروجی"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnClearAllSection"
+            style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="6dp"
+            android:text="حذف همه"
+            android:textColor="@color/danger"
             android:textSize="11sp" />
     </LinearLayout>
 

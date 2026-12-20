@@ -41,6 +41,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvCodeRangeInfo: TextView
     private lateinit var tvEmptyState: TextView
     private lateinit var tvCountLabel: TextView
+    private lateinit var tvSectionHint: TextView
+    private lateinit var btnTabActive: Button
+    private lateinit var btnTabDatabase: Button
     private lateinit var btnToggleOverlay: Button
     private lateinit var chipGroupFilter: ChipGroup
     private lateinit var etSearch: EditText
@@ -57,6 +60,7 @@ class MainActivity : AppCompatActivity() {
 
     private var activeCategoryFilterId: String? = null
     private var searchQuery: String = ""
+    private var isViewingDatabase: Boolean = false
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -86,6 +90,9 @@ class MainActivity : AppCompatActivity() {
         tvCodeRangeInfo = findViewById(R.id.tvCodeRangeInfo)
         tvEmptyState = findViewById(R.id.tvEmptyState)
         tvCountLabel = findViewById(R.id.tvCountLabel)
+        tvSectionHint = findViewById(R.id.tvSectionHint)
+        btnTabActive = findViewById(R.id.btnTabActive)
+        btnTabDatabase = findViewById(R.id.btnTabDatabase)
         btnToggleOverlay = findViewById(R.id.btnToggleOverlay)
         chipGroupFilter = findViewById(R.id.chipGroupFilter)
         etSearch = findViewById(R.id.etSearch)
@@ -106,7 +113,13 @@ class MainActivity : AppCompatActivity() {
             },
             onEdit = { item -> showEditLinkDialog(item) },
             onDelete = { item ->
-                store.deleteLink(item.id)
+                if (isViewingDatabase) {
+                    store.deleteDatabaseLink(item.id)
+                    Toast.makeText(this, "از دیتابیس اصلی حذف شد", Toast.LENGTH_SHORT).show()
+                } else {
+                    store.deleteLink(item.id)
+                    Toast.makeText(this, "از لیست فعلی حذف شد (در دیتابیس می‌ماند)", Toast.LENGTH_SHORT).show()
+                }
                 refreshLinks()
             }
         )
@@ -175,8 +188,22 @@ class MainActivity : AppCompatActivity() {
             showSetMaxCodeDialog()
         }
 
+        btnTabActive.setOnClickListener {
+            if (isViewingDatabase) {
+                isViewingDatabase = false
+                refreshLinks()
+            }
+        }
+
+        btnTabDatabase.setOnClickListener {
+            if (!isViewingDatabase) {
+                isViewingDatabase = true
+                refreshLinks()
+            }
+        }
+
         findViewById<Button>(R.id.btnRemoveDuplicates).setOnClickListener {
-            val removed = store.removeDuplicates()
+            val removed = store.removeDuplicates(fromDatabase = isViewingDatabase)
             if (removed > 0) {
                 refreshLinks()
                 Toast.makeText(this, "$removed لینک تکراری حذف شد", Toast.LENGTH_SHORT).show()
@@ -186,16 +213,25 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btnCopyAll).setOnClickListener {
-            val exported = store.buildGroupedExportText(activeCategoryFilterId)
+            val exported = store.buildGroupedExportText(
+                categoryFilterId = activeCategoryFilterId,
+                fromDatabase = isViewingDatabase
+            )
             if (exported.isBlank()) {
                 Toast.makeText(this, "لینکی برای کپی وجود ندارد", Toast.LENGTH_SHORT).show()
             } else {
-                copyText(exported, "همه لینک‌های فیلترشده کپی شدند")
+                copyText(
+                    exported,
+                    if (isViewingDatabase) "همه لینک‌های دیتابیس کپی شدند" else "همه لینک‌های فعلی کپی شدند"
+                )
             }
         }
 
         findViewById<Button>(R.id.btnShareExport).setOnClickListener {
-            val exported = store.buildGroupedExportText(activeCategoryFilterId)
+            val exported = store.buildGroupedExportText(
+                categoryFilterId = activeCategoryFilterId,
+                fromDatabase = isViewingDatabase
+            )
             if (exported.isBlank()) {
                 Toast.makeText(this, "لینکی برای خروجی وجود ندارد", Toast.LENGTH_SHORT).show()
             } else {
@@ -205,6 +241,10 @@ class MainActivity : AppCompatActivity() {
                 }
                 startActivity(Intent.createChooser(shareIntent, "اشتراک‌گذاری لیست لینک‌ها"))
             }
+        }
+
+        findViewById<Button>(R.id.btnClearAllSection).setOnClickListener {
+            confirmClearCurrentSection()
         }
 
         etSearch.addTextChangedListener(object : TextWatcher {
@@ -346,7 +386,33 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshLinks() {
         val categories = store.getCategories()
-        val filtered = store.getLinks().filter { item ->
+        val activeList = store.getLinks()
+        val dbList = store.getDatabaseLinks()
+
+        btnTabActive.text = "لینک‌های فعلی (${activeList.size})"
+        btnTabDatabase.text = "دیتابیس اصلی (${dbList.size})"
+
+        btnTabActive.setBackgroundResource(
+            if (!isViewingDatabase) R.drawable.bg_code_selected else R.drawable.bg_code_unselected
+        )
+        btnTabActive.setTextColor(
+            ContextCompat.getColor(this, if (!isViewingDatabase) R.color.white else R.color.ink_primary)
+        )
+        btnTabDatabase.setBackgroundResource(
+            if (isViewingDatabase) R.drawable.bg_code_selected else R.drawable.bg_code_unselected
+        )
+        btnTabDatabase.setTextColor(
+            ContextCompat.getColor(this, if (isViewingDatabase) R.color.white else R.color.ink_primary)
+        )
+
+        tvSectionHint.text = if (isViewingDatabase) {
+            "مرجع بررسی تکراری؛ حذف از اینجا امکان ذخیره مجدد آن لینک‌ها را باز می‌کند."
+        } else {
+            "صف کاری امروز؛ با حذف تکی یا «حذف همه»، لینک‌ها داخل دیتابیس اصلی باقی می‌مانند."
+        }
+
+        val sourceList = if (isViewingDatabase) dbList else activeList
+        val filtered = sourceList.filter { item ->
             val matchesCat = activeCategoryFilterId == null || item.categoryId == activeCategoryFilterId
             val matchesQuery = searchQuery.isEmpty() ||
                 item.formattedOutput().contains(searchQuery, ignoreCase = true) ||
@@ -356,8 +422,51 @@ class MainActivity : AppCompatActivity() {
 
         adapter.submitData(filtered, categories)
         tvCountLabel.text = "${filtered.size} لینک"
+        tvEmptyState.text = if (isViewingDatabase) {
+            "دیتابیس داخلی خالی است.
+هر لینک جدیدی که ذخیره کنید به صورت خودکار اینجا ثبت می‌شود."
+        } else {
+            "لیست فعلی خالی است.
+لینک‌های قبلی همچنان داخل تب «دیتابیس اصلی» برای جلوگیری از تکرار ذخیره شده‌اند."
+        }
         tvEmptyState.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
         recyclerLinks.visibility = if (filtered.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun confirmClearCurrentSection() {
+        if (isViewingDatabase) {
+            val count = store.getDatabaseLinks().size
+            if (count == 0) {
+                Toast.makeText(this, "دیتابیس اصلی هم‌اکنون خالی است", Toast.LENGTH_SHORT).show()
+                return
+            }
+            AlertDialog.Builder(this)
+                .setTitle("حذف همه لینک‌های دیتابیس اصلی؟")
+                .setMessage("تمامی $count لینک آرشیوشده پاک می‌شوند و بعداً اگر دوباره همان لینک‌ها را بگیرید، تکراری تشخیص داده نمی‌شوند.")
+                .setPositiveButton("حذف کامل") { _, _ ->
+                    val removed = store.clearDatabaseLinks()
+                    refreshLinks()
+                    Toast.makeText(this, "$removed لینک از دیتابیس اصلی حذف شد", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("انصراف", null)
+                .show()
+        } else {
+            val count = store.getLinks().size
+            if (count == 0) {
+                Toast.makeText(this, "لیست فعلی هم‌اکنون خالی است", Toast.LENGTH_SHORT).show()
+                return
+            }
+            AlertDialog.Builder(this)
+                .setTitle("حذف همه لینک‌های فعلی؟")
+                .setMessage("$count لینک از لیست امروز پاک می‌شوند، اما همه آن‌ها داخل «دیتابیس اصلی» باقی می‌مانند تا لینک تکراری ذخیره نشود.")
+                .setPositiveButton("پاک کردن لیست") { _, _ ->
+                    val cleared = store.clearAllLinks()
+                    refreshLinks()
+                    Toast.makeText(this, "$cleared لینک پاک و در دیتابیس حفظ شد", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("انصراف", null)
+                .show()
+        }
     }
 
     private fun showSetMaxCodeDialog() {
@@ -496,7 +605,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("ذخیره") { _, _ ->
                 val newCode = codeInput.text.toString().toIntOrNull()?.coerceIn(1, 500) ?: item.code
                 val newCatId = categories.getOrNull(spinner.selectedItemPosition)?.id ?: item.categoryId
-                store.updateLink(item.id, newCode, newCatId)
+                store.updateLink(item.id, newCode, newCatId, inDatabase = isViewingDatabase)
                 refreshAll()
             }
             .setNegativeButton("انصراف", null)
@@ -505,7 +614,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun copyText(text: String, toastMessage: String) {
         val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("LinkTag", text))
+        cm.setPrimaryClip(ClipData.newPlainText("LinkTag_Out", text))
         Toast.makeText(this, toastMessage, Toast.LENGTH_SHORT).show()
     }
 }

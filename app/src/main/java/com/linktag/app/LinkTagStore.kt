@@ -13,6 +13,8 @@ class LinkTagStore(context: Context) {
         private const val PREFS_NAME = "linktag_storage_v1"
         private const val KEY_CATEGORIES = "categories_json"
         private const val KEY_LINKS = "links_json"
+        private const val KEY_DB_LINKS = "db_links_json"
+        private const val KEY_DB_MIGRATED = "db_migrated_v13"
         private const val KEY_MAX_CODE = "max_code"
         private const val KEY_LAST_CODE = "last_code"
         private const val KEY_LAST_CATEGORY_ID = "last_category_id"
@@ -24,6 +26,10 @@ class LinkTagStore(context: Context) {
         private const val KEY_AUTO_UNSAVE = "auto_unsave"
         const val DEFAULT_CATEGORY_ID = "cat_general"
         const val DEFAULT_MAX_CODE = 20
+    }
+
+    init {
+        migrateActiveLinksToDatabaseIfNeeded()
     }
 
     fun getMaxCode(): Int = prefs.getInt(KEY_MAX_CODE, DEFAULT_MAX_CODE).coerceAtLeast(1)
@@ -150,11 +156,15 @@ class LinkTagStore(context: Context) {
         if (id == DEFAULT_CATEGORY_ID) return false
         val categories = getCategories().filterNot { it.id == id }
         saveCategories(categories)
-        // Reassign links from deleted category to general
+        // Reassign links from deleted category to general in both active list and database
         val links = getLinks().map {
             if (it.categoryId == id) it.copy(categoryId = DEFAULT_CATEGORY_ID) else it
         }
         saveLinks(links)
+        val dbLinks = getDatabaseLinks().map {
+            if (it.categoryId == id) it.copy(categoryId = DEFAULT_CATEGORY_ID) else it
+        }
+        saveDatabaseLinks(dbLinks)
         if (getLastCategoryId() == id) {
             setLastCategoryId(DEFAULT_CATEGORY_ID)
         }
@@ -164,8 +174,19 @@ class LinkTagStore(context: Context) {
         return true
     }
 
-    fun getLinks(): MutableList<SavedLink> {
-        val raw = prefs.getString(KEY_LINKS, null) ?: return mutableListOf()
+    private fun migrateActiveLinksToDatabaseIfNeeded() {
+        if (prefs.getBoolean(KEY_DB_MIGRATED, false)) return
+        val active = loadLinksByKey(KEY_LINKS)
+        if (active.isNotEmpty()) {
+            val db = loadLinksByKey(KEY_DB_LINKS)
+            mergeIntoList(db, active)
+            saveLinksByKey(KEY_DB_LINKS, db)
+        }
+        prefs.edit().putBoolean(KEY_DB_MIGRATED, true).apply()
+    }
+
+    private fun loadLinksByKey(key: String): MutableList<SavedLink> {
+        val raw = prefs.getString(key, null) ?: return mutableListOf()
         val list = mutableListOf<SavedLink>()
         try {
             val arr = JSONArray(raw)
@@ -195,7 +216,7 @@ class LinkTagStore(context: Context) {
         return list.sortedByDescending { it.createdAt }.toMutableList()
     }
 
-    private fun saveLinks(links: List<SavedLink>) {
+    private fun saveLinksByKey(key: String, links: List<SavedLink>) {
         val arr = JSONArray()
         for (link in links) {
             arr.put(JSONObject().apply {
@@ -208,12 +229,39 @@ class LinkTagStore(context: Context) {
                 put("createdAt", link.createdAt)
             })
         }
-        prefs.edit().putString(KEY_LINKS, arr.toString()).apply()
+        prefs.edit().putString(key, arr.toString()).apply()
+    }
+
+    fun getLinks(): MutableList<SavedLink> = loadLinksByKey(KEY_LINKS)
+
+    private fun saveLinks(links: List<SavedLink>) = saveLinksByKey(KEY_LINKS, links)
+
+    fun getDatabaseLinks(): MutableList<SavedLink> = loadLinksByKey(KEY_DB_LINKS)
+
+    private fun saveDatabaseLinks(links: List<SavedLink>) = saveLinksByKey(KEY_DB_LINKS, links)
+
+    private fun mergeIntoList(target: MutableList<SavedLink>, incoming: List<SavedLink>): Int {
+        val existingKeys = target.map { normalizeForDedup(it.cleanUrl) }.filter { it.isNotBlank() }.toHashSet()
+        var added = 0
+        for (item in incoming) {
+            val key = normalizeForDedup(item.cleanUrl)
+            if (key.isNotBlank() && existingKeys.add(key)) {
+                target.add(0, item)
+                added++
+            }
+        }
+        return added
+    }
+
+    enum class DuplicateSource {
+        ACTIVE,
+        DATABASE
     }
 
     data class SaveResult(
         val link: SavedLink,
-        val isDuplicate: Boolean
+        val isDuplicate: Boolean,
+        val source: DuplicateSource? = null
     )
 
     fun normalizeForDedup(url: String): String {
@@ -222,18 +270,28 @@ class LinkTagStore(context: Context) {
         return withoutFragment.trim().lowercase().trimEnd('/')
     }
 
-    fun findDuplicate(cleanUrl: String): SavedLink? {
+    fun findDuplicateMatch(cleanUrl: String): Pair<SavedLink, DuplicateSource>? {
         val key = normalizeForDedup(cleanUrl)
         if (key.isBlank()) return null
-        return getLinks().firstOrNull { normalizeForDedup(it.cleanUrl) == key }
+        val inActive = getLinks().firstOrNull { normalizeForDedup(it.cleanUrl) == key }
+        if (inActive != null) return inActive to DuplicateSource.ACTIVE
+        val inDb = getDatabaseLinks().firstOrNull { normalizeForDedup(it.cleanUrl) == key }
+        if (inDb != null) return inDb to DuplicateSource.DATABASE
+        return null
     }
 
-    fun hasDuplicateUrl(cleanUrl: String): Boolean = findDuplicate(cleanUrl) != null
+    fun findDuplicate(cleanUrl: String): SavedLink? = findDuplicateMatch(cleanUrl)?.first
+
+    fun hasDuplicateUrl(cleanUrl: String): Boolean = findDuplicateMatch(cleanUrl) != null
 
     fun addLinkIfNew(rawUrl: String, cleanUrl: String, code: Int, categoryId: String): SaveResult {
-        val existing = findDuplicate(cleanUrl)
-        if (existing != null) {
-            return SaveResult(link = existing, isDuplicate = true)
+        val existingMatch = findDuplicateMatch(cleanUrl)
+        if (existingMatch != null) {
+            return SaveResult(
+                link = existingMatch.first,
+                isDuplicate = true,
+                source = existingMatch.second
+            )
         }
         val item = SavedLink(
             id = UUID.randomUUID().toString(),
@@ -244,9 +302,16 @@ class LinkTagStore(context: Context) {
             platform = UrlFormatter.detectPlatform(cleanUrl),
             createdAt = System.currentTimeMillis()
         )
-        val links = getLinks()
-        links.add(0, item)
-        saveLinks(links)
+        // Add to active list
+        val activeLinks = getLinks()
+        activeLinks.add(0, item)
+        saveLinks(activeLinks)
+
+        // Immediately record in the permanent internal database as well
+        val dbLinks = getDatabaseLinks()
+        dbLinks.add(0, item)
+        saveDatabaseLinks(dbLinks)
+
         if (code > getMaxCode()) {
             setMaxCode(code)
         }
@@ -259,8 +324,8 @@ class LinkTagStore(context: Context) {
         return addLinkIfNew(rawUrl, cleanUrl, code, categoryId).link
     }
 
-    fun removeDuplicates(): Int {
-        val current = getLinks()
+    fun removeDuplicates(fromDatabase: Boolean = false): Int {
+        val current = if (fromDatabase) getDatabaseLinks() else getLinks()
         val seen = HashSet<String>()
         val unique = mutableListOf<SavedLink>()
         for (item in current) {
@@ -271,33 +336,102 @@ class LinkTagStore(context: Context) {
         }
         val removed = current.size - unique.size
         if (removed > 0) {
-            saveLinks(unique)
+            if (fromDatabase) {
+                saveDatabaseLinks(unique)
+            } else {
+                // Ensure unique items stay recorded in internal database
+                val db = getDatabaseLinks()
+                if (mergeIntoList(db, unique) > 0) saveDatabaseLinks(db)
+                saveLinks(unique)
+            }
         }
         return removed
     }
 
-    fun updateLink(id: String, newCode: Int, newCategoryId: String) {
-        val links = getLinks().map {
-            if (it.id == id) it.copy(code = newCode, categoryId = newCategoryId) else it
+    fun updateLink(id: String, newCode: Int, newCategoryId: String, inDatabase: Boolean = false) {
+        if (inDatabase) {
+            val dbLinks = getDatabaseLinks()
+            val target = dbLinks.firstOrNull { it.id == id }
+            val updatedDb = dbLinks.map {
+                if (it.id == id) it.copy(code = newCode, categoryId = newCategoryId) else it
+            }
+            saveDatabaseLinks(updatedDb)
+            if (target != null) {
+                val key = normalizeForDedup(target.cleanUrl)
+                val updatedActive = getLinks().map {
+                    if (normalizeForDedup(it.cleanUrl) == key) it.copy(code = newCode, categoryId = newCategoryId) else it
+                }
+                saveLinks(updatedActive)
+            }
+        } else {
+            val activeLinks = getLinks()
+            val target = activeLinks.firstOrNull { it.id == id }
+            val updatedActive = activeLinks.map {
+                if (it.id == id) it.copy(code = newCode, categoryId = newCategoryId) else it
+            }
+            saveLinks(updatedActive)
+            if (target != null) {
+                val key = normalizeForDedup(target.cleanUrl)
+                val updatedDb = getDatabaseLinks().map {
+                    if (normalizeForDedup(it.cleanUrl) == key) it.copy(code = newCode, categoryId = newCategoryId) else it
+                }
+                saveDatabaseLinks(updatedDb)
+            }
         }
-        saveLinks(links)
         if (newCode > getMaxCode()) {
             setMaxCode(newCode)
         }
     }
 
+    /**
+     * Deletes from the active list ONLY; ensures the item stays inside the internal database
+     * so future captures still detect it as duplicate.
+     */
     fun deleteLink(id: String) {
-        val links = getLinks().filterNot { it.id == id }
-        saveLinks(links)
+        val current = getLinks()
+        val removed = current.firstOrNull { it.id == id }
+        if (removed != null) {
+            val db = getDatabaseLinks()
+            if (mergeIntoList(db, listOf(removed)) > 0) {
+                saveDatabaseLinks(db)
+            }
+        }
+        saveLinks(current.filterNot { it.id == id })
     }
 
-    fun clearAllLinks() {
+    /**
+     * Deletes permanently from the internal database (future captures will be treated as new).
+     */
+    fun deleteDatabaseLink(id: String) {
+        saveDatabaseLinks(getDatabaseLinks().filterNot { it.id == id })
+    }
+
+    /**
+     * Clears the active list after archiving every link into the permanent internal database.
+     */
+    fun clearAllLinks(): Int {
+        val current = getLinks()
+        if (current.isEmpty()) return 0
+        val db = getDatabaseLinks()
+        mergeIntoList(db, current)
+        saveDatabaseLinks(db)
         saveLinks(emptyList())
+        return current.size
     }
 
-    fun buildGroupedExportText(categoryFilterId: String? = null): String {
+    /**
+     * Clears the entire internal database permanently.
+     */
+    fun clearDatabaseLinks(): Int {
+        val count = getDatabaseLinks().size
+        saveDatabaseLinks(emptyList())
+        return count
+    }
+
+    fun buildGroupedExportText(categoryFilterId: String? = null, fromDatabase: Boolean = false): String {
         val categories = getCategories()
-        val links = getLinks().let { all ->
+        val sourceList = if (fromDatabase) getDatabaseLinks() else getLinks()
+        val links = sourceList.let { all ->
             if (categoryFilterId == null) all else all.filter { it.categoryId == categoryFilterId }
         }
         if (links.isEmpty()) return ""
